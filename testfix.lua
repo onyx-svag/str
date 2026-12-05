@@ -28,6 +28,73 @@ local function gs(a)
 end
 
 -- // Variables
+
+local Signal = {}
+Signal.__index = Signal
+local SignalConnection = {}
+SignalConnection.__index = SignalConnection
+
+function SignalConnection:Disconnect()
+    if not self.Connected then return end
+    local signal = self._signal
+    if self._previous then self._previous._next = self._next else signal._head = self._next end
+    if self._next then self._next._previous = self._previous else signal._tail = self._previous end
+    self.Connected = false
+    self._signal, self._callback, self._previous, self._next = nil, nil, nil, nil
+end
+SignalConnection.Destroy = SignalConnection.Disconnect
+
+function Signal.new()
+    return setmetatable({}, Signal)
+end
+
+function Signal:Connect(callback)
+    assert(not self._destroyed, 'Cannot connect to a destroyed signal')
+    assert(type(callback) == 'function', 'Signal callback must be a function')
+    local connection = setmetatable({
+        Connected = true, _signal = self, _callback = callback, _previous = self._tail,
+    }, SignalConnection)
+    if self._tail then self._tail._next = connection else self._head = connection end
+    self._tail = connection
+    return connection
+end
+
+function Signal:Fire(...)
+    local pending = {}
+    local connection = self._head
+    while connection do
+        pending[#pending + 1] = {connection, connection._callback}
+        connection = connection._next
+    end
+    for _, handler in ipairs(pending) do
+        if handler[1].Connected then task.spawn(handler[2], ...) end
+    end
+end
+
+function Signal:Once(callback)
+    local connection
+    connection = self:Connect(function(...)
+        connection:Disconnect()
+        callback(...)
+    end)
+    return connection
+end
+
+function Signal:Wait()
+    local thread = coroutine.running()
+    self:Once(function(...) task.spawn(thread, ...) end)
+    return coroutine.yield()
+end
+
+function Signal:DisconnectAll()
+    while self._head do self._head:Disconnect() end
+end
+
+function Signal:Destroy()
+    self:DisconnectAll()
+    self._destroyed = true
+end
+
 local players, http, runservice, inputservice, tweenService, stats, actionservice = gs('Players'), gs('HttpService'), gs('RunService'), gs('UserInputService'), gs('TweenService'), gs('Stats'), gs('ContextActionService')
 local localplayer = players.LocalPlayer
 
@@ -74,7 +141,7 @@ local library = {
         ['colortrans'] = 'https://raw.githubusercontent.com/portallol/luna/main/modules/trans.png';
     };
     numberStrings = {['Zero'] = 0, ['One'] = 1, ['Two'] = 2, ['Three'] = 3, ['Four'] = 4, ['Five'] = 5, ['Six'] = 6, ['Seven'] = 7, ['Eight'] = 8, ['Nine'] = 9};
-    signal = loadstring(game:HttpGet('https://raw.githubusercontent.com/Quenty/NevermoreEngine/main/src/signal/src/Shared/Signal.lua'))();
+    signal = startupArgs.signal or Signal;
     open = false;
     opening = false;
     hasInit = false;
